@@ -52,9 +52,38 @@ async function* readData(reader) {
   }
 }
 
-export async function readClaudeStream(body, onText) {
+// delta を1つ、対応するブロックに適用する(公式 SDK の組み立て方に合わせる)
+function applyDelta(block, delta) {
+  switch (delta?.type) {
+    case 'text_delta':
+      if (block.type === 'text') block.text = (block.text ?? '') + delta.text;
+      break;
+    case 'citations_delta':
+      if (block.type === 'text') (block.citations ??= []).push(delta.citation);
+      break;
+    case 'thinking_delta':
+      if (block.type === 'thinking') block.thinking = (block.thinking ?? '') + delta.thinking;
+      break;
+    case 'signature_delta':
+      if (block.type === 'thinking') block.signature = delta.signature;
+      break;
+    case 'compaction_delta':
+      // delta が最終値を持つので置き換える(content が null なら圧縮の失敗)
+      if (block.type !== 'compaction') break;
+      block.content = delta.content;
+      if ('encrypted_content' in delta) block.encrypted_content = delta.encrypted_content;
+      break;
+    // 知らない delta は無視する
+  }
+}
+
+// content は応答ブロックの配列。次の要求へそのまま送り返すので、受け取った項目を増減しない
+export async function readClaudeStream(body, onUpdate) {
   const reader = body.getReader();
+  const content = [];
+  const inputJson = new Map(); // index ごとに、分割して届くツール入力を溜める
   let stopReason = null;
+  let container = null;
   let usage = null;
 
   try {
@@ -68,17 +97,49 @@ export async function readClaudeStream(body, onText) {
 
       switch (event?.type) {
         case 'message_start':
+          container = event.message?.container?.id ?? container;
           if (event.message?.usage) usage = { ...usage, ...event.message.usage };
           break;
-        case 'content_block_delta':
-          if (event.delta?.type === 'text_delta') onText(event.delta.text);
+        case 'content_block_start':
+          // JSON.parse したばかりのオブジェクトなので、そのまま持っても他と共有しない
+          content[event.index] = event.content_block;
+          inputJson.delete(event.index);
+          onUpdate(content);
           break;
+        case 'content_block_delta': {
+          const block = content[event.index];
+          if (!block) break;
+          if (event.delta?.type === 'input_json_delta') {
+            inputJson.set(event.index, (inputJson.get(event.index) ?? '') + event.delta.partial_json);
+          } else {
+            applyDelta(block, event.delta);
+          }
+          onUpdate(content);
+          break;
+        }
+        case 'content_block_stop': {
+          const json = inputJson.get(event.index);
+          inputJson.delete(event.index);
+          if (event.incomplete) {
+            // 書きかけで打ち切られたブロックは応答に含まれない
+            content.splice(event.index, 1);
+          } else if (json) {
+            try {
+              content[event.index].input = JSON.parse(json);
+            } catch (error) {
+              throw new StreamError('interrupted', error.message);
+            }
+          }
+          onUpdate(content);
+          break;
+        }
         case 'message_delta':
           stopReason = event.delta?.stop_reason ?? stopReason;
+          container = event.delta?.container?.id ?? container;
           if (event.usage) usage = { ...usage, ...event.usage };
           break;
         case 'message_stop':
-          return { stopReason, usage };
+          return { content, stopReason, container, usage };
         case 'error':
           throw new StreamError('upstream', event.error?.message);
       }

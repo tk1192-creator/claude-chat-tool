@@ -4,12 +4,18 @@ import Anthropic from '@anthropic-ai/sdk';
 import { MAX_BODY_BYTES, RequestError, parseChatRequest } from './validate.js';
 
 const MIN_PASSPHRASE_LENGTH = 16;
+// 使える機能。送られた順に関係なく、この順で渡す（順が変わるとキャッシュが効かない）
+const TOOLS = [
+  { type: 'web_search_20260318', name: 'web_search', max_uses: 5 },
+  { type: 'web_fetch_20260318', name: 'web_fetch', max_uses: 5, max_content_tokens: 30000, citations: { enabled: true } },
+  { type: 'code_execution_20260521', name: 'code_execution' },
+];
 // 拒否されたときに API 側で別のモデルに切り替える機能は、このモデルにだけ付ける
 const FALLBACK_MODELS = ['claude-opus-5-6', 'claude-sonnet-5-6'];
 
 /** API を呼ぶ関数を作る。fetch はテストで差し替える */
 export function createCallClaude({ fetch } = {}) {
-  return ({ model, messages, env, signal }) => {
+  return ({ model, effort, system, tools, container, messages, env, signal }) => {
     const client = new Anthropic({
       apiKey: env.ANTHROPIC_API_KEY,
       authToken: null,
@@ -18,17 +24,23 @@ export function createCallClaude({ fetch } = {}) {
       logLevel: 'off', // 会話の内容をログに出さない
       fetch,
     });
+    const fallback = FALLBACK_MODELS.includes(model);
     return client.beta.messages
       .create(
         {
           model,
           messages,
-          max_tokens: 16000,
-          output_config: { effort: 'medium' },
+          max_tokens: effort === 'high' ? 32000 : 16000,
+          output_config: { effort },
+          // 会話の前の部分が変わって無効になった思考は、エラーにせず外す
+          thinking: { type: 'adaptive', display: 'summarized', block_binding: { prefix_mismatch_behavior: 'drop_block' } },
+          cache_control: { type: 'ephemeral' }, // 会話の再送を安くする
           stream: true,
-          ...(FALLBACK_MODELS.includes(model)
-            ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }
-            : {}),
+          ...(system ? { system } : {}),
+          ...(tools.length ? { tools: TOOLS.filter((tool) => tools.includes(tool.name)) } : {}),
+          ...(container ? { container } : {}),
+          betas: ['thinking-binding-controls-2026-08-01', ...(fallback ? ['server-side-fallback-2026-07-01'] : [])],
+          ...(fallback ? { fallbacks: 'default' } : {}),
         },
         { signal },
       )
@@ -49,11 +61,21 @@ function errorResponse(origin, status, code, message) {
   return new Response(JSON.stringify({ error: { code, message } }), { status, headers });
 }
 
+const TOO_LARGE = '送る内容が大きすぎます。短くするか、新しい会話を始めてください。';
+const UPSTREAM_AUTH = [502, 'upstream_auth', '中継サーバーの API キーを確認してください。'];
+// 上流の状態コードごとの [返す状態コード, code, 案内文]。上流の原文は返さない
+const UPSTREAM_ERRORS = {
+  400: [400, 'upstream_rejected', 'Claude API が内容を受け付けませんでした。添付ファイルや機能の設定を見直すか、新しい会話を始めてください。'],
+  401: UPSTREAM_AUTH,
+  403: UPSTREAM_AUTH,
+  413: [413, 'too_large', TOO_LARGE],
+  429: [429, 'rate_limited', 'API の利用が混み合っています。しばらく待ってから送り直してください。'],
+  529: [503, 'overloaded', 'Claude が混み合っています。しばらく待ってから送り直してください。'],
+};
+
 function upstreamError(origin, status) {
   console.error('API の呼び出しに失敗しました', status ?? '(状態コードなし)');
-  return status === 429
-    ? errorResponse(origin, 429, 'rate_limited', 'API の利用が混み合っています。しばらく待ってから送り直してください。')
-    : errorResponse(origin, 502, 'upstream', 'Claude API の呼び出しに失敗しました。');
+  return errorResponse(origin, ...(UPSTREAM_ERRORS[status] ?? [502, 'upstream', 'Claude API の呼び出しに失敗しました。']));
 }
 
 function isConfigured(env) {
@@ -96,7 +118,7 @@ async function readBody(request) {
         size += value.byteLength;
         if (size > MAX_BODY_BYTES) {
           reader.cancel().catch(() => {});
-          throw new RequestError(413, 'too_large', '送る内容が大きすぎます。短くするか、新しい会話を始めてください。');
+          throw new RequestError(413, 'too_large', TOO_LARGE);
         }
         chunks.push(value);
       }
@@ -148,11 +170,11 @@ export function createHandler(callClaude) {
         return errorResponse(origin, 401, 'bad_passphrase', '合言葉が違います。');
       }
 
-      const { model, messages } = parseChatRequest(await readBody(request));
+      const chat = parseChatRequest(await readBody(request));
 
       let upstream;
       try {
-        upstream = await callClaude({ model, messages, env, signal: request.signal });
+        upstream = await callClaude({ ...chat, env, signal: request.signal });
       } catch (error) {
         return upstreamError(origin, error?.status);
       }

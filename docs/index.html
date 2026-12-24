@@ -6,47 +6,60 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://*.workers.dev http://localhost:8787; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<title>Claude チャット</title>
+<title>Claude</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <h1>Claude チャット</h1>
-  <label class="model">モデル
-    <select id="model">
-      <option value="claude-opus-5-6">Opus 5.6（標準）</option>
-      <option value="claude-sonnet-5-6">Sonnet 5.6（低価格）</option>
-      <option value="claude-haiku-5-5">Haiku 5.5（最も低価格）</option>
-    </select>
-  </label>
-  <button id="new" type="button">新しい会話</button>
+  <h1>Claude</h1>
+  <select id="model" aria-label="モデル">
+    <option value="claude-opus-5-6">Opus 5.6</option>
+    <option value="claude-sonnet-5-6">Sonnet 5.6</option>
+    <option value="claude-haiku-5-5">Haiku 5.5</option>
+  </select>
+  <select id="effort" aria-label="思考の深さ">
+    <option value="low">思考: 低</option>
+    <option value="medium" selected>思考: 標準</option>
+    <option value="high">思考: 高</option>
+  </select>
+  <span class="spacer"></span>
+  <button id="new" type="button">新規</button>
   <button id="open-settings" type="button" aria-expanded="false" aria-controls="settings">設定</button>
 </header>
 <main>
   <form id="settings" hidden>
-    <h2>接続の設定</h2>
-    <label for="url">中継サーバーの URL</label>
+    <label for="url">中継サーバーの URL（この端末に保存）</label>
     <input id="url" type="url" autocomplete="off" placeholder="https://claude-chat-relay.example.workers.dev" required>
-    <p class="hint">この端末のブラウザに保存されます。</p>
-    <label for="pass">合言葉</label>
+    <label for="pass">合言葉（タブを閉じると消えます）</label>
     <input id="pass" type="password" autocomplete="off" required>
-    <p class="hint">このタブを閉じると消えます。</p>
+    <label for="instruction">共通の指示（この端末に保存。変更は次の新しい会話から有効）</label>
+    <textarea id="instruction" rows="3" maxlength="4000" placeholder="例：日本語で簡潔に答えてください。"></textarea>
     <p id="settings-error" class="error" role="alert"></p>
-    <button class="primary" type="submit">設定を保存</button>
+    <button type="submit">保存</button>
   </form>
-  <p id="empty">質問を入力してください。会話は保存されず、ページを再読み込みすると消えます。</p>
+  <p id="empty">会話は保存されません。再読み込みすると消えます。</p>
   <div id="log" aria-label="会話"></div>
   <p id="status" role="status"></p>
 </main>
 <footer>
   <form id="composer">
-    <label class="sr" for="input">質問</label>
-    <textarea id="input" rows="3" placeholder="質問を入力（Ctrl+Enter で送信）"></textarea>
-    <button id="send" class="primary" type="submit">送信</button>
-    <button id="stop" type="button" hidden>停止</button>
+    <ul id="files" aria-label="添付ファイル"></ul>
+    <p id="notice" class="error" role="alert"></p>
+    <div class="row">
+      <textarea id="input" rows="3" aria-label="質問" placeholder="質問を入力（Ctrl+Enter で送信）"></textarea>
+      <button id="send" type="submit">送信</button>
+      <button id="stop" type="button" hidden>停止</button>
+    </div>
+    <div class="tools">
+      <button id="attach" type="button">添付</button>
+      <input id="file" type="file" multiple hidden accept="image/*,.pdf,.txt,.md,.csv,.tsv,.json,.xml,.yaml,.yml,.log,.cfg,.conf,.ini,.html,.css,.js,.ts,.py,.ps1,.sh,.bat,.sql">
+      <label><input type="checkbox" value="web_search"> Web検索</label>
+      <label><input type="checkbox" value="web_fetch"> Webページ読取</label>
+      <label><input type="checkbox" value="code_execution"> コード実行</label>
+    </div>
   </form>
-  <p class="hint">お客様の情報、個人情報、パスワードは入力しないでください。</p>
+  <p class="hint">お客様の情報、個人情報、パスワードは入力・添付しないでください。</p>
 </footer>
 <script type="module" src="app.js"></script>
 </body>
