@@ -1,0 +1,17 @@
+{
+  "name": "claude-chat-tool",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"worker/test/*.test.js\" \"docs-test/*.test.js\" \"tools/*.test.mjs\"",
+    "mock": "node tools/mock-server.mjs",
+    "check-secrets": "node tools/check-secrets.mjs",
+    "build:worker": "wrangler deploy --dry-run --config worker/wrangler.jsonc"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}
