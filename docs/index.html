@@ -40,6 +40,10 @@
     <p class="hint">オフのときは、タブを閉じると消えます。共用の PC では保存しないでください。</p>
     <label for="instruction">共通の指示（この端末に保存。変更は次の新しい会話から有効）</label>
     <textarea id="instruction" rows="3" maxlength="4000" placeholder="例：日本語で簡潔に答えてください。"></textarea>
+    <label class="check"><input id="mask" type="checkbox"> 送信前に検査し、機密情報を伏せ字にする</label>
+    <p class="hint">メールアドレス、電話番号、IP アドレスと、下の言葉を置き換えて送ります。見落としはあり得ます。</p>
+    <label for="words">隠したい言葉（1 行に 1 つ、2 文字以上。入力するとすぐこの端末に残ります）</label>
+    <textarea id="words" rows="3" placeholder="例：会社名、人の名前、機器名"></textarea>
     <p id="settings-error" class="error" role="alert"></p>
     <button type="submit">保存</button>
   </form>
@@ -69,6 +73,21 @@
   </form>
   <p class="hint">お客様の情報、個人情報、パスワードは入力・添付しないでください。</p>
 </footer>
+<dialog id="preview" aria-labelledby="preview-title">
+  <h2 id="preview-title">この内容を送ります</h2>
+  <p id="preview-summary"></p>
+  <ul id="preview-warnings" class="error"></ul>
+  <div id="preview-body"></div>
+  <div class="row">
+    <input id="preview-word" type="text" autocomplete="off" aria-label="追加で隠す言葉" placeholder="追加で隠す言葉">
+    <button id="preview-add" type="button">隠す</button>
+  </div>
+  <p id="preview-note" class="hint" role="status"></p>
+  <div class="actions">
+    <button id="preview-cancel" type="button">やめる</button>
+    <button id="preview-send" type="button">この内容で送る</button>
+  </div>
+</dialog>
 <script type="module" src="app.js"></script>
 </body>
 </html>

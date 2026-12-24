@@ -1,12 +1,15 @@
 import { cleanForHistory, currentActivity, describe } from "./blocks.js";
 import { createConversation, MAX_RESUMES } from "./conversation.js";
 import { fileToAttachment, MAX_ATTACHED_BYTES } from "./files.js";
+import { createMasker, findSecrets, parseWords, splitLabels } from "./mask.js";
 import { renderMarkdown } from "./markdown.js";
 import { readClaudeStream, StreamError } from "./sse.js";
 
 const $ = (id) => document.getElementById(id);
 const toolBoxes = [...document.querySelectorAll(".tools input[type=checkbox]")];
 const conversation = createConversation();
+const masker = createMasker(); // 伏せ字の対応表。「新規」を押すか画面を閉じると消える
+let checking = false; // 送る前の確認中
 let running = null; // 実行中の通信（AbortController）
 let attachments = [];
 
@@ -47,6 +50,12 @@ $("name").addEventListener("input", () => {
   save("localStorage", "name", name);
 });
 
+// 伏せ字の設定。止めたときだけ "off" を残す
+$("mask").checked = load("localStorage", "mask") !== "off";
+$("mask").addEventListener("change", () => save("localStorage", "mask", $("mask").checked ? "on" : "off"));
+$("words").value = load("localStorage", "maskWords");
+$("words").addEventListener("input", () => save("localStorage", "maskWords", $("words").value));
+
 function showSettings(show, message = "") {
   $("settings").hidden = !show;
   $("open-settings").setAttribute("aria-expanded", String(show));
@@ -73,10 +82,13 @@ $("settings").addEventListener("submit", (e) => {
 });
 
 // Claude は今日の日付を知らないため、指示に添える
+const MASK_NOTE = "［名称1］［メール1］［電話1］［IP1］のような表記は、利用者が伏せ字にした情報です。中身を推測せず、同じ表記のまま使ってください。";
 function systemPrompt() {
   const d = new Date();
   const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  return `${settings.instruction}\n\n今日の日付: ${today}`.trim();
+  if (!$("mask").checked) return `${settings.instruction}\n\n今日の日付: ${today}`.trim();
+  const { text } = masker.mask(settings.instruction, parseWords($("words").value));
+  return `${text}\n\n${MASK_NOTE}\n\n今日の日付: ${today}`.trim();
 }
 
 // ---- 添付 ----
@@ -112,6 +124,85 @@ $("input").addEventListener("paste", (e) => {
   if (files.length && !e.clipboardData.getData("text/plain")) { e.preventDefault(); addFiles(files); }
 });
 
+// ---- 送信前の検査と伏せ字 ----
+const isTextFile = (a) => a.block.source.media_type === "text/plain";
+function maskAll(text, files) {
+  const words = parseWords($("words").value);
+  const found = new Map();
+  const mask = (s) => {
+    const r = masker.mask(s, words);
+    for (const f of r.found) found.set(f.label, f.original);
+    return r.text;
+  };
+  const masked = {
+    text: mask(text),
+    files: files.map((a) => {
+      const block = { ...a.block };
+      if (block.title !== undefined) block.title = mask(block.title);
+      if (isTextFile(a)) block.source = { ...block.source, data: mask(block.source.data) };
+      return { ...a, block };
+    }),
+  };
+  return { ...masked, found };
+}
+function secretProblem(text, files) {
+  const places = [["質問", text], ["共通の指示", settings.instruction], ...files.filter(isTextFile).map((a) => [a.name, a.block.source.data])];
+  for (const [name, body] of places) {
+    const [hit] = findSecrets(body);
+    if (hit) return `送信を止めました。${name}の ${hit.line} 行目に、${hit.kind}らしい文字があります。消すか書き換えてから送ってください。`;
+  }
+  return "";
+}
+function drawPreview({ text, files, found }) {
+  $("preview-summary").textContent = found.size ? `${found.size} 種類の情報を伏せ字にしました。回答では元の表記に戻して表示します。` : "伏せ字にした情報はありません。隠したいものが残っていないか確認してください。";
+  $("preview-warnings").replaceChildren(...files.filter((a) => !isTextFile(a)).map((a) => el("li", "", `${a.name} の中身は伏せ字にできません。そのまま送られます。`)));
+  const parts = [["質問", text], ...files.filter(isTextFile).map((a) => [a.block.title, a.block.source.data])].filter(([, body]) => body);
+  $("preview-body").replaceChildren(...parts.flatMap(([name, body]) => {
+    const pre = el("pre");
+    pre.tabIndex = 0;
+    const pieces = splitLabels(body);
+    // 数が多すぎると画面が重くなるため、そのときは色を付けない
+    if (pieces.length > 4000) pre.textContent = body;
+    else pre.append(...pieces.map((p) => (p.label ? el("mark", "", p.text) : p.text)));
+    return [el("h3", "", name), pre];
+  }));
+}
+/** 送る内容を返す。やめたときは null */
+async function checkBeforeSend(text, files) {
+  if (!$("mask").checked) return { text, files };
+  const problem = secretProblem(text, files);
+  if (problem) { $("notice").textContent = problem; return null; }
+  let result = maskAll(text, files);
+  if (!result.found.size && !files.length) return result; // 置き換えも添付もなければ、そのまま送る
+  drawPreview(result);
+  $("preview-word").value = "";
+  $("preview-note").textContent = "";
+  const dialog = $("preview");
+  const add = () => {
+    const [word] = parseWords($("preview-word").value);
+    if (!word) { $("preview-note").textContent = "2 文字以上の言葉を入れてください。"; return; }
+    const words = $("words").value.trimEnd();
+    $("words").value = words ? `${words}\n${word}` : word;
+    save("localStorage", "maskWords", $("words").value);
+    const before = result.found.size;
+    result = maskAll(text, files);
+    drawPreview(result);
+    $("preview-note").textContent = result.found.size > before ? `「${word}」を隠しました。次からも自動で隠します。` : `「${word}」は見つかりませんでした。言葉の一覧には加えました。`;
+    $("preview-word").value = "";
+  };
+  $("preview-add").onclick = add;
+  $("preview-word").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); add(); } };
+  $("preview-send").onclick = () => dialog.close("send");
+  $("preview-cancel").onclick = () => dialog.close("");
+  dialog.returnValue = "";
+  dialog.showModal();
+  $("preview-send").focus();
+  await new Promise((done) => dialog.addEventListener("close", done, { once: true }));
+  if (dialog.returnValue === "send") return result;
+  $("input").focus();
+  return null;
+}
+
 // ---- 表示 ----
 function el(tag, className, text = "") {
   const node = document.createElement(tag);
@@ -124,6 +215,15 @@ function followScroll(update) {
   const atBottom = m.scrollHeight - m.scrollTop - m.clientHeight < 80; // 読み返し中は動かさない
   update();
   if (atBottom) m.scrollTop = m.scrollHeight;
+}
+// 伏せ字を元に戻すのは、画面の文字だけ。リンクの行き先は戻さない（押したときに外へ漏れるため）
+function restoreText(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const { nodeValue } = walker.currentNode;
+    const restored = masker.unmask(nodeValue);
+    if (restored !== nodeValue) walker.currentNode.nodeValue = restored;
+  }
 }
 function addAnswer(modelName) {
   const box = el("article", "answer");
@@ -141,11 +241,11 @@ function addAnswer(modelName) {
   return {
     show(content) {
       const d = describe(content);
-      if (d.text !== shown) { renderMarkdown(body, d.text); shown = d.text; }
+      if (d.text !== shown) { renderMarkdown(body, d.text); restoreText(body); shown = d.text; }
       if (d.sources.length !== sources.querySelectorAll("li").length) {
         const ol = el("ol");
         for (const s of d.sources) {
-          const a = el("a", "", s.title);
+          const a = el("a", "", masker.unmask(s.title));
           Object.assign(a, { href: s.url, target: "_blank", rel: "noopener noreferrer", title: s.url });
           const li = el("li");
           li.append(a);
@@ -154,7 +254,7 @@ function addAnswer(modelName) {
         sources.replaceChildren("参照元", ol);
       }
       details.hidden = d.steps.length === 0;
-      steps.replaceChildren(...d.steps.flatMap((s) => [el("div", "", s.label), el("pre", "", s.detail)]));
+      steps.replaceChildren(...d.steps.flatMap((s) => [el("div", "", s.label), el("pre", "", masker.unmask(s.detail))]));
       return d.text;
     },
     finish(text, problem) {
@@ -167,7 +267,7 @@ function addAnswer(modelName) {
         const button = el("button", "", "コピー");
         button.type = "button";
         button.addEventListener("click", async () => {
-          try { await navigator.clipboard.writeText(text); button.textContent = "コピーしました"; }
+          try { await navigator.clipboard.writeText(masker.unmask(text)); button.textContent = "コピーしました"; }
           catch { button.textContent = "コピーできませんでした"; }
           setTimeout(() => { button.textContent = "コピー"; }, 2000);
         });
@@ -216,12 +316,16 @@ async function post(options, request, signal) {
 
 async function send() {
   const text = $("input").value.trim();
-  if (running || (!text && !attachments.length)) return;
+  if (running || checking || (!text && !attachments.length)) return;
   if (!settings.url || !settings.pass) return showSettings(true, "最初に、中継サーバーの URL と合言葉を設定してください。");
   if (conversation.full) { $("notice").textContent = "会話が長くなりました。「新規」を押して新しい会話を始めてください。"; return; }
 
-  const controller = new AbortController();
   const sentFiles = attachments;
+  $("notice").textContent = "";
+  checking = true;
+  const outgoing = await checkBeforeSend(text, sentFiles).finally(() => { checking = false; });
+  if (!outgoing) return;
+  const controller = new AbortController();
   const options = { model: $("model").value, effort: document.querySelector("input[name=effort]:checked").value };
   setRunning(controller);
   $("input").value = "";
@@ -247,7 +351,7 @@ async function send() {
   let problem = "";
   try {
     let request = conversation.begin({
-      content: sentFiles.length ? [...sentFiles.map((a) => a.block), ...(text ? [{ type: "text", text }] : [])] : text,
+      content: outgoing.files.length ? [...outgoing.files.map((a) => a.block), ...(text ? [{ type: "text", text: outgoing.text }] : [])] : outgoing.text,
       system: systemPrompt(),
       tools: toolBoxes.filter((b) => b.checked).map((b) => b.value),
       bytes: sentFiles.reduce((n, a) => n + a.bytes, 0),
@@ -311,6 +415,7 @@ $("new").addEventListener("click", () => {
   setRunning(null);
   old?.abort();
   conversation.clear();
+  masker.clear();
   lockTools();
   for (const box of toolBoxes) box.checked = false; // 料金がかかる機能を残さない
   $("log").replaceChildren();
