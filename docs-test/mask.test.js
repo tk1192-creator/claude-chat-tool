@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMasker, findSecrets, parseWords } from "../docs/mask.js";
+import { createMasker, parseWords } from "../docs/mask.js";
 
 const mask = (text, words = []) => createMasker().mask(text, words).text;
 
@@ -61,22 +61,41 @@ test("言葉の一覧：空行・重複・1 文字は除く", () => {
 });
 test("2 MB の文章でも数秒以内に終わる", () => {
   const t = performance.now();
-  for (const s of ["a".repeat(2e6), "1".repeat(2e6), "0:".repeat(1e6), "10.0.0.1 ".repeat(2e5), "0-".repeat(1e6), "password ".repeat(2e5)]) { mask(s, ["架空商事"]); findSecrets(s); }
+  for (const s of ["a".repeat(2e6), "1".repeat(2e6), "0:".repeat(1e6), "10.0.0.1 ".repeat(2e5), "0-".repeat(1e6), "password ".repeat(2e5)]) mask(s, ["架空商事"]);
   assert.ok(performance.now() - t < 8000, `${performance.now() - t} ms`);
 });
 
-test("キーやパスワードらしい文字を、行番号つきで見つける", () => {
-  const key = "sk-ant-" + "x".repeat(20);
-  assert.deepEqual(findSecrets(`1 行目\n${key}`), [{ kind: "API キー", line: 2 }]);
-  const pem = "-----BEGIN RSA " + "PRIVATE KEY-----";
-  assert.equal(findSecrets(pem)[0].kind, "秘密鍵");
-  for (const s of ["password: hunter22", 'DB_PASSWORD="hunter22"', '{"password": "hunter22"}', "パスワード：hunter22", "パスワードは hunter22 です", "enable secret 5 $1$abcd$efgh", "username admin privilege 15 secret 9 $9$abcd", "username admin password hunter22", " password 7 0822455D0A16", " pre-shared-key hunter22", " ikev2 local-authentication pre-shared-key hunter22", "crypto isakmp key hunter22 address 192.0.2.1", "snmp-server community hunter22 RO", "tacacs-server key 7 0822455D0A16", "ｐａｓｓｗｏｒｄ：hunter22"]) {
-    assert.equal(findSecrets(s)[0]?.kind, "パスワード", s);
+const X = "hunter22";
+test("パスワードやキーの値だけを削除する", () => {
+  assert.equal(mask(`user: bob\npassword: ${X}\nport: 22`), "user: bob\npassword: ［削除］\nport: 22");
+  assert.equal(mask(`{"password": "a b ${X}", "name": "bob"}`), '{"password": "［削除］", "name": "bob"}');
+  assert.equal(mask(`パスワードは ${X} です`), "パスワードは ［削除］ です");
+  assert.equal(mask(`https://bob:${X}@example.com/`), "https://bob:［削除］/"); // 後ろはメールにも見えるため、まとめて消す
+});
+test("いろいろな書き方で、値が残らない", () => {
+  for (const s of [`DB_PASSWORD="${X}"`, `password=${X}`, `Password : ${X}`, `パスワード：${X}`, `合言葉＝${X}`, `ｐａｓｓｗｏｒｄ：${X}`, `pwd: '${X}'`, `aws_secret_access_key = ${X}`, `api_key: ${X}`, `clientSecret: "${X}"`, `access-token=${X}`, `Authorization: Bearer ${X}`, `password: ${X}, password: ${X}`,
+    `enable secret 5 ${X}`, `enable password ${X}`, `enable secret level 15 5 ${X}`, `enable password ${X} encrypted`, `username admin privilege 15 secret 9 ${X}`, `username admin password ${X}`, `username a password 0 my ${X}`, ` password 7 ${X}`, ` password ${X}`, ` pre-shared-key ${X}`, ` ikev2 local-authentication pre-shared-key 0 ${X}`, `crypto isakmp key ${X} address 192.0.2.1`, `crypto isakmp key 6 ${X} hostname a`, `snmp-server community ${X} RO`, `snmp-server host 192.0.2.1 version 2c ${X}`, `snmp-server host 192.0.2.1 ${X}`, `snmp-server user u g v3 auth sha ${X} priv aes 128 ${X}`, `tacacs-server key 7 ${X}`, `radius-server host 192.0.2.1 key ${X}`, ` key 7 ${X}`, ` key ${X}`, ` key-string ${X}`, ` neighbor 192.0.2.1 password 7 ${X}`, ` neighbor 192.0.2.1 password ${X}`, ` ip ospf message-digest-key 1 md5 7 ${X}`, ` ip ospf authentication-key ${X}`, ` standby 1 authentication md5 key-string ${X}`, ` ppp chap password 0 ${X}`, ` wpa-psk ascii 0 ${X}`, `ntp authentication-key 1 md5 ${X} 7`, `line vty 0 4\r\n password ${X}\r\n login`]) {
+    const out = mask(s);
+    assert.ok(!out.includes(X) && out.includes("［削除］"), `${s} → ${out}`);
   }
 });
-test("見つけた値そのものは返さない", () => {
-  assert.ok(!JSON.stringify(findSecrets("password: hunter22")).includes("hunter22"));
+test("キーと秘密鍵は、全体を削除する", () => {
+  for (const k of ["sk-ant-" + "x".repeat(20), "ghp_" + "a1".repeat(12), "AKIA" + "ABCD".repeat(4), "eyJ" + "a".repeat(20) + "." + "b".repeat(20) + "." + "c".repeat(20)]) assert.equal(mask(`前 ${k} 後`), "前 ［削除］ 後");
+  const begin = "-----BEGIN RSA " + "PRIVATE KEY-----", end = "-----END RSA " + "PRIVATE KEY-----";
+  assert.equal(mask(`前\n${begin}\nabc\ndef\n${end}\n後`), "前\n［削除］\n後");
+  assert.equal(mask(`前\n${begin}\nabc\ndef`), "前\n［削除］");
 });
-test("値のない説明やコード、伏せてある値では止めない", () => {
-  for (const s of ["パスワードは入力しないでください", "password を忘れたときの手順", "password: string;", "password = os.environ['PW']", "password: ${PW}", "password: <your password>", "pre-shared-key *****", "enable password ***** encrypted", "password reset procedure", "service password-encryption", "The key points are", "secret: process.env.SECRET", "password=req.body.password", "password: ********"]) assert.deepEqual(findSecrets(s), [], s);
+test("削除したものは元に戻さず、件数だけを返す", () => {
+  const m = createMasker();
+  const r = m.mask(`password: ${X}\nenable secret 5 ${X}\n192.0.2.1`);
+  assert.equal(r.removed, 2);
+  assert.deepEqual(r.found, [{ label: "［IP1］", original: "192.0.2.1" }]);
+  assert.ok(!m.unmask(r.text).includes(X));
+});
+test("登録した言葉やメールと重なっても、値は残らない", () => {
+  const out = mask(`password: ${X}@example.com架空商事`, ["架空商事", "hunter"]);
+  assert.ok(!/hunter|example|架空/.test(out), out);
+});
+test("値のない説明やコード、伏せてある値は変えない", () => {
+  for (const s of ["パスワードは入力しないでください", "password を忘れたときの手順", "password: string;", "password: str", "password = os.environ['PW']", "password: ${PW}", "password: <your password>", "pre-shared-key *****", "enable password ***** encrypted", "password reset procedure", "service password-encryption", "The key points are", "secret: process.env.SECRET", "password=req.body.password", "password: ********", "max_tokens: 100", "password:\nnext line"]) assert.equal(mask(s), s, s);
 });

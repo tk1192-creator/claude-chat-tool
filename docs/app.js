@@ -1,7 +1,7 @@
 import { cleanForHistory, currentActivity, describe } from "./blocks.js";
 import { createConversation, MAX_RESUMES } from "./conversation.js";
 import { fileToAttachment, MAX_ATTACHED_BYTES } from "./files.js";
-import { createMasker, findSecrets, parseWords, splitLabels } from "./mask.js";
+import { createMasker, parseWords, splitLabels } from "./mask.js";
 import { renderMarkdown } from "./markdown.js";
 import { readClaudeStream, StreamError } from "./sse.js";
 
@@ -108,7 +108,7 @@ $("settings").addEventListener("submit", (e) => {
 });
 
 // Claude は今日の日付を知らないため、指示に添える
-const MASK_NOTE = "［名称1］［メール1］［電話1］［IP1］のような表記は、利用者が伏せ字にした情報です。中身を推測せず、同じ表記のまま使ってください。";
+const MASK_NOTE = "［名称1］［メール1］［電話1］［IP1］のような表記は、利用者が伏せ字にした情報です。中身を推測せず、同じ表記のまま使ってください。［削除］は、パスワードなどを消した跡です。";
 function systemPrompt() {
   const d = new Date();
   const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -155,8 +155,10 @@ const isTextFile = (a) => a.block.source.media_type === "text/plain";
 function maskAll(text, files) {
   const words = parseWords($("words").value);
   const found = new Map();
+  let removed = 0;
   const mask = (s) => {
     const r = masker.mask(s, words);
+    removed += r.removed;
     for (const f of r.found) found.set(f.label, f.original);
     return r.text;
   };
@@ -169,18 +171,11 @@ function maskAll(text, files) {
       return { ...a, block };
     }),
   };
-  return { ...masked, found };
+  return { ...masked, found, removed };
 }
-function secretProblem(text, files) {
-  const places = [["質問", text], ["共通の指示", settings.instruction], ...files.filter(isTextFile).map((a) => [a.name, a.block.source.data])];
-  for (const [name, body] of places) {
-    const [hit] = findSecrets(body);
-    if (hit) return `送信を止めました。${name}の ${hit.line} 行目に、${hit.kind}らしい文字があります。消すか書き換えてから送ってください。`;
-  }
-  return "";
-}
-function drawPreview({ text, files, found }) {
-  $("preview-summary").textContent = found.size ? `${found.size} 種類の情報を伏せ字にしました。回答では元の表記に戻して表示します。` : "伏せ字にした情報はありません。隠したいものが残っていないか確認してください。";
+function drawPreview({ text, files, found, removed }) {
+  const done = [removed && `パスワードやキーらしい文字を ${removed} か所削除しました。`, found.size && `${found.size} 種類の情報を伏せ字にしました。伏せ字は、回答では元の表記に戻して表示します。`].filter(Boolean);
+  $("preview-summary").textContent = done.join("") || "伏せ字にした情報はありません。隠したいものが残っていないか確認してください。";
   $("preview-warnings").replaceChildren(...files.filter((a) => !isTextFile(a)).map((a) => el("li", "", `${a.name} の中身は伏せ字にできません。そのまま送られます。`)));
   const parts = [["質問", text], ...files.filter(isTextFile).map((a) => [a.block.title, a.block.source.data])].filter(([, body]) => body);
   $("preview-body").replaceChildren(...parts.flatMap(([name, body]) => {
@@ -196,10 +191,8 @@ function drawPreview({ text, files, found }) {
 /** 送る内容を返す。やめたときは null */
 async function checkBeforeSend(text, files) {
   if (!$("mask").checked) return { text, files };
-  const problem = secretProblem(text, files);
-  if (problem) { $("notice").textContent = problem; return null; }
   let result = maskAll(text, files);
-  if (!result.found.size && !files.length) return result; // 置き換えも添付もなければ、そのまま送る
+  if (!result.found.size && !result.removed && !files.length) return result; // 置き換えも添付もなければ、そのまま送る
   drawPreview(result);
   $("preview-word").value = "";
   $("preview-note").textContent = "";
