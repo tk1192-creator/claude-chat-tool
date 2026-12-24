@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://*.workers.dev http://localhost:8787; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Claude チャット</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Claude チャット</h1>
+  <label class="model">モデル
+    <select id="model">
+      <option value="claude-opus-5-6">Opus 5.6（標準）</option>
+      <option value="claude-sonnet-5-6">Sonnet 5.6（低価格）</option>
+      <option value="claude-haiku-5-5">Haiku 5.5（最も低価格）</option>
+    </select>
+  </label>
+  <button id="new" type="button">新しい会話</button>
+  <button id="open-settings" type="button" aria-expanded="false" aria-controls="settings">設定</button>
+</header>
+<main>
+  <form id="settings" hidden>
+    <h2>接続の設定</h2>
+    <label for="url">中継サーバーの URL</label>
+    <input id="url" type="url" autocomplete="off" placeholder="https://claude-chat-relay.example.workers.dev" required>
+    <p class="hint">この端末のブラウザに保存されます。</p>
+    <label for="pass">合言葉</label>
+    <input id="pass" type="password" autocomplete="off" required>
+    <p class="hint">このタブを閉じると消えます。</p>
+    <p id="settings-error" class="error" role="alert"></p>
+    <button class="primary" type="submit">設定を保存</button>
+  </form>
+  <p id="empty">質問を入力してください。会話は保存されず、ページを再読み込みすると消えます。</p>
+  <div id="log" aria-label="会話"></div>
+  <p id="status" role="status"></p>
+</main>
+<footer>
+  <form id="composer">
+    <label class="sr" for="input">質問</label>
+    <textarea id="input" rows="3" placeholder="質問を入力（Ctrl+Enter で送信）"></textarea>
+    <button id="send" class="primary" type="submit">送信</button>
+    <button id="stop" type="button" hidden>停止</button>
+  </form>
+  <p class="hint">お客様の情報、個人情報、パスワードは入力しないでください。</p>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
