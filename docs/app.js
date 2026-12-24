@@ -34,6 +34,13 @@ $("pass").value = settings.pass;
 $("remember").checked = Boolean(savedPass);
 $("instruction").value = settings.instruction;
 
+// 画面の名前。空なら Claude に戻す
+function showName(name) {
+  $("name").value = name;
+  $("title").textContent = document.title = name || "Claude";
+}
+showName(load("localStorage", "name"));
+
 function showSettings(show, message = "") {
   $("settings").hidden = !show;
   $("open-settings").setAttribute("aria-expanded", String(show));
@@ -51,6 +58,8 @@ $("settings").addEventListener("submit", (e) => {
   settings = { url, pass: $("pass").value, instruction: $("instruction").value.trim() };
   save("localStorage", "relayUrl", url);
   save("localStorage", "instruction", settings.instruction);
+  showName($("name").value.trim());
+  save("localStorage", "name", $("name").value);
   save("sessionStorage", "passphrase", settings.pass);
   if ($("remember").checked) save("localStorage", "passphrase", settings.pass);
   else forget("localStorage", "passphrase");
