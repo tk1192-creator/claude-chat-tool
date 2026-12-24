@@ -30,6 +30,8 @@
 </header>
 <main>
   <form id="settings" hidden>
+    <label for="name">画面の名前（入力するとすぐ変わり、この端末に残ります）</label>
+    <input id="name" type="text" autocomplete="off" maxlength="20" placeholder="Claude">
     <label for="url">中継サーバーの URL（この端末に保存）</label>
     <input id="url" type="url" autocomplete="off" placeholder="https://claude-chat-relay.example.workers.dev" required>
     <label for="pass">合言葉</label>
@@ -38,8 +40,6 @@
     <p class="hint">オフのときは、タブを閉じると消えます。共用の PC では保存しないでください。</p>
     <label for="instruction">共通の指示（この端末に保存。変更は次の新しい会話から有効）</label>
     <textarea id="instruction" rows="3" maxlength="4000" placeholder="例：日本語で簡潔に答えてください。"></textarea>
-    <label for="name">画面の名前（この端末に保存）</label>
-    <input id="name" type="text" autocomplete="off" maxlength="20" placeholder="Claude">
     <p id="settings-error" class="error" role="alert"></p>
     <button type="submit">保存</button>
   </form>
