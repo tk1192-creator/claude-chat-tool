@@ -18,11 +18,12 @@
     <option value="claude-sonnet-5-6">Sonnet 5.6</option>
     <option value="claude-haiku-5-5">Haiku 5.5</option>
   </select>
-  <select id="effort" aria-label="思考の深さ">
-    <option value="low">思考: 低</option>
-    <option value="medium" selected>思考: 標準</option>
-    <option value="high">思考: 高</option>
-  </select>
+  <fieldset id="effort">
+    <legend>思考の深さ</legend>
+    <label class="low"><input type="radio" name="effort" value="low"><span>低</span></label>
+    <label class="medium"><input type="radio" name="effort" value="medium" checked><span>標準</span></label>
+    <label class="high"><input type="radio" name="effort" value="high"><span>高</span></label>
+  </fieldset>
   <span class="spacer"></span>
   <button id="new" type="button">新規</button>
   <button id="open-settings" type="button" aria-expanded="false" aria-controls="settings">設定</button>
@@ -40,7 +41,10 @@
     <p id="settings-error" class="error" role="alert"></p>
     <button type="submit">保存</button>
   </form>
-  <p id="empty">会話は保存されません。再読み込みすると消えます。</p>
+  <div id="empty">
+    <h2>何から考えましょうか。</h2>
+    <p>会話は保存されません。再読み込みすると消えます。</p>
+  </div>
   <div id="log" aria-label="会話"></div>
   <p id="status" role="status"></p>
 </main>

@@ -209,7 +209,7 @@ async function send() {
 
   const controller = new AbortController();
   const sentFiles = attachments;
-  const options = { model: $("model").value, effort: $("effort").value };
+  const options = { model: $("model").value, effort: document.querySelector("input[name=effort]:checked").value };
   setRunning(controller);
   $("input").value = "";
   $("notice").textContent = "";
