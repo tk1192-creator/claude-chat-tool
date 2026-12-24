@@ -7,12 +7,17 @@
   //   npx wrangler secret put ANTHROPIC_API_KEY --config worker/wrangler.jsonc
   //   npx wrangler secret put APP_PASSPHRASE    --config worker/wrangler.jsonc   （16 文字以上）
   //   npx wrangler secret put ALLOWED_ORIGIN    --config worker/wrangler.jsonc   （画面の Origin。末尾の / は付けない）
-  // 回数制限：同じ接続元につき 60 秒に 10 回まで
+  // 回数制限（1 段目・概算）：同じ接続元につき 60 秒に 10 回まで。新しい接続を繰り返すとすり抜ける
   "ratelimits": [
     {
       "name": "RATE_LIMITER",
       "namespace_id": "1001",
       "simple": { "limit": 10, "period": 60 }
     }
-  ]
+  ],
+  // 回数制限（2 段目・正確）：上限は src/counter.js の LIMIT
+  "durable_objects": {
+    "bindings": [{ "name": "CALL_COUNTER", "class_name": "CallCounter" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CallCounter"] }]
 }

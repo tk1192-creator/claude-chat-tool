@@ -1,6 +1,7 @@
 // Claude API への中継（Cloudflare Workers）
 // 会話の内容と Secrets はログに出さない。
 import Anthropic from '@anthropic-ai/sdk';
+import { CallCounter, clientKey } from './counter.js';
 import { MAX_BODY_BYTES, RequestError, parseChatRequest } from './validate.js';
 
 const MIN_PASSPHRASE_LENGTH = 16;
@@ -83,8 +84,20 @@ function isConfigured(env) {
     env.ANTHROPIC_API_KEY &&
       env.ALLOWED_ORIGIN &&
       env.APP_PASSPHRASE?.length >= MIN_PASSPHRASE_LENGTH &&
-      env.RATE_LIMITER,
+      env.RATE_LIMITER &&
+      env.CALL_COUNTER,
   );
+}
+
+/** 回数制限の内なら true。数えられないときは例外にして、通さない */
+async function isWithinLimit(request, env) {
+  const key = clientKey(request.headers.get('CF-Connecting-IP'));
+  // 概算の制限で大半を断り、正確な制限（無料枠に 1 日の上限がある）の呼び出しを減らす
+  if (!(await env.RATE_LIMITER.limit({ key })).success) return false;
+  const counter = env.CALL_COUNTER.get(env.CALL_COUNTER.idFromName(key));
+  const { status } = await counter.fetch('https://counter/');
+  if (status !== 204 && status !== 429) throw new Error('回数を数えられませんでした');
+  return status === 204;
 }
 
 async function sha256(text) {
@@ -160,10 +173,7 @@ export function createHandler(callClaude) {
 
     try {
       // 合言葉の総当たりを防ぐため、回数制限を先に確かめる
-      const { success } = await env.RATE_LIMITER.limit({
-        key: request.headers.get('CF-Connecting-IP') ?? 'unknown',
-      });
-      if (!success) {
+      if (!(await isWithinLimit(request, env))) {
         return errorResponse(origin, 429, 'rate_limited', '送信の回数が多すぎます。1 分ほど待ってください。');
       }
       if (!(await isAuthorized(request.headers.get('Authorization'), env.APP_PASSPHRASE))) {
@@ -199,4 +209,5 @@ export function createHandler(callClaude) {
 
 export const callClaude = createCallClaude();
 
+export { CallCounter };
 export default { fetch: createHandler(callClaude) };

@@ -27,9 +27,10 @@ const assertBad = (over) =>
   assert.throws(() => parse(over), (e) => e instanceof RequestError && e.status === 400 && e.code === 'bad_request', JSON.stringify(over).slice(0, 200));
 const turns = (n) => Array.from({ length: n }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'a' }));
 
-function setup({ upstream, limit = true, env: envOver = {} } = {}) {
+function setup({ upstream, limit = true, count = true, env: envOver = {} } = {}) {
   const calls = [];
   const limitKeys = [];
+  const countKeys = [];
   const handler = createHandler(async (args) => {
     calls.push(args);
     if (upstream) return upstream(args);
@@ -40,9 +41,13 @@ function setup({ upstream, limit = true, env: envOver = {} } = {}) {
     APP_PASSPHRASE: PASS,
     ALLOWED_ORIGIN: ORIGIN,
     RATE_LIMITER: { limit: async ({ key }) => (limitKeys.push(key), { success: limit }) },
+    CALL_COUNTER: {
+      idFromName: (name) => name,
+      get: (key) => ({ fetch: async () => (countKeys.push(key), new Response(null, { status: typeof count === 'number' ? count : count ? 204 : 429 })) }),
+    },
     ...envOver,
   };
-  return { calls, limitKeys, env, send: (opt) => handler(makeRequest(opt), env) };
+  return { calls, limitKeys, countKeys, env, send: (opt) => handler(makeRequest(opt), env) };
 }
 
 function makeRequest({ method = 'POST', path = '/chat', origin = ORIGIN, auth, body = okBody(), headers = {} } = {}) {
@@ -82,6 +87,7 @@ test('設定が足りなければ 500', async () => {
     { APP_PASSPHRASE: undefined },
     { ANTHROPIC_API_KEY: undefined },
     { RATE_LIMITER: undefined },
+    { CALL_COUNTER: undefined },
   ]) {
     const s = setup({ env });
     await assertError(await s.send(), 500, 'misconfigured');
@@ -121,6 +127,26 @@ test('回数超過は合言葉の確認より先に 429', async () => {
   const s = setup({ limit: false });
   await assertError(await s.send({ auth: 'Bearer wrong' }), 429, 'rate_limited');
   assert.deepEqual(s.limitKeys, ['203.0.113.7']);
+  assert.equal(s.calls.length, 0);
+});
+
+test('概算の制限をすり抜けても、正確な回数制限で 429（合言葉の確認より先）', async () => {
+  const s = setup({ count: false });
+  await assertError(await s.send({ auth: 'Bearer wrong' }), 429, 'rate_limited');
+  await assertError(await s.send(), 429, 'rate_limited');
+  assert.deepEqual(s.countKeys, ['203.0.113.7', '203.0.113.7']);
+  assert.equal(s.calls.length, 0);
+});
+
+test('概算の制限で断ったら、正確な回数制限は呼ばない', async () => {
+  const s = setup({ limit: false });
+  await s.send();
+  assert.equal(s.countKeys.length, 0);
+});
+
+test('回数を数えられないときは通さない', async () => {
+  const s = setup({ count: 500 });
+  await assertError(await s.send(), 500, 'misconfigured');
   assert.equal(s.calls.length, 0);
 });
 
