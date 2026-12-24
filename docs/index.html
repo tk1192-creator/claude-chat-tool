@@ -31,8 +31,10 @@
   <form id="settings" hidden>
     <label for="url">中継サーバーの URL（この端末に保存）</label>
     <input id="url" type="url" autocomplete="off" placeholder="https://claude-chat-relay.example.workers.dev" required>
-    <label for="pass">合言葉（タブを閉じると消えます）</label>
+    <label for="pass">合言葉</label>
     <input id="pass" type="password" autocomplete="off" required>
+    <label class="check"><input id="remember" type="checkbox"> 合言葉をこの PC に保存する</label>
+    <p class="hint">オフのときは、タブを閉じると消えます。共用の PC では保存しないでください。</p>
     <label for="instruction">共通の指示（この端末に保存。変更は次の新しい会話から有効）</label>
     <textarea id="instruction" rows="3" maxlength="4000" placeholder="例：日本語で簡潔に答えてください。"></textarea>
     <p id="settings-error" class="error" role="alert"></p>

@@ -19,6 +19,8 @@ main > *, footer > * { max-width:860px; margin-inline:auto; }
 #settings label { display:block; margin-top:8px; color:var(--sub); }
 #settings input, #settings textarea { width:100%; padding:4px 8px; display:block; }
 #settings button { margin-top:10px; }
+#settings .check { display:flex; gap:6px; align-items:center; color:var(--text); }
+#settings .check input { width:auto; }
 .hint, #empty, #status { color:var(--sub); font-size:12px; margin-block:4px 0; }
 #status { min-height:1.7em; }
 .error { margin:6px 0 0; border-left:3px solid var(--text); padding-left:8px; }

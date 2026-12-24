@@ -14,6 +14,7 @@ let attachments = [];
 // 保存領域が使えないブラウザ設定でも動くようにする
 const load = (store, key) => { try { return window[store].getItem(key) ?? ""; } catch { return ""; } };
 const save = (store, key, value) => { try { window[store].setItem(key, value); } catch { /* 保存できなくても続ける */ } };
+const forget = (store, key) => { try { window[store].removeItem(key); } catch { /* 保存領域が使えない */ } };
 
 function normalizeUrl(value) {
   try {
@@ -22,13 +23,15 @@ function normalizeUrl(value) {
     return ok ? u.origin : null;
   } catch { return null; }
 }
+const savedPass = load("localStorage", "passphrase"); // 「この PC に保存する」を選んだときだけ入る
 let settings = {
   url: normalizeUrl(load("localStorage", "relayUrl")),
-  pass: load("sessionStorage", "passphrase"),
+  pass: load("sessionStorage", "passphrase") || savedPass,
   instruction: load("localStorage", "instruction"),
 };
 $("url").value = settings.url ?? "";
 $("pass").value = settings.pass;
+$("remember").checked = Boolean(savedPass);
 $("instruction").value = settings.instruction;
 
 function showSettings(show, message = "") {
@@ -49,6 +52,8 @@ $("settings").addEventListener("submit", (e) => {
   save("localStorage", "relayUrl", url);
   save("localStorage", "instruction", settings.instruction);
   save("sessionStorage", "passphrase", settings.pass);
+  if ($("remember").checked) save("localStorage", "passphrase", settings.pass);
+  else forget("localStorage", "passphrase");
   $("url").value = url;
   showSettings(false);
   $("input").focus();
