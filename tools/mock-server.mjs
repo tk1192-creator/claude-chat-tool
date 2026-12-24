@@ -71,7 +71,7 @@ http.createServer(async (req, res) => {
     return res.destroy();
   }
   await say(q.includes("HTML") ? '<img src=x onerror="document.title=\'NG\'"><b>生のHTML</b> [悪いリンク](javascript:alert(1)) <a href="https://example.com" style="color:red" onclick="document.title=\'NG\'">外部</a>'
-    : q.includes("整形") ? "## 見出し\n\n1. **太字**の項目\n2. `code` の項目\n\n| 製品 | 数量 |\n|---|---:|\n| 架空A | 10 |\n| 架空B | 25 |\n\n```python\nprint('こんにちは')\n```\n\n> 引用です。"
+    : q.includes("整形") ? "## 見出し\n\n1. **太字**の項目\n2. `code` の項目\n\n| 製品 | 数量 |\n|---|---:|\n| 架空A | 10 |\n| 架空B | 25 |\n\n```python\nprint('こんにちは')\n```\n\n> 引用です。\n\n新商品は**「雲パン」**です。"
     : q.includes("履歴") ? "受け取った内容：\n```\n" + JSON.stringify({ model: request.model, effort: request.effort, system: request.system, tools: request.tools, container: request.container ?? null, messages: messages.map((m) => `${m.role}:${typeof m.content === "string" ? "text" : m.content.map((b) => b.type).join("+")}`) }) + "\n```"
     : q.includes("長文") ? "これは長い回答の例です。画面の動きを確認します。\n".repeat(60)
     : "これは偽の応答です。日本語と絵文字🎉が正しく表示されます。\n2 行目です。");
