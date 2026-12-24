@@ -27,7 +27,7 @@ const assertBad = (over) =>
   assert.throws(() => parse(over), (e) => e instanceof RequestError && e.status === 400 && e.code === 'bad_request', JSON.stringify(over).slice(0, 200));
 const turns = (n) => Array.from({ length: n }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'a' }));
 
-function setup({ upstream, limit = true, count = true, env: envOver = {} } = {}) {
+function setup({ upstream, limit = true, count = true, daily = true, env: envOver = {} } = {}) {
   const calls = [];
   const limitKeys = [];
   const countKeys = [];
@@ -43,7 +43,13 @@ function setup({ upstream, limit = true, count = true, env: envOver = {} } = {})
     RATE_LIMITER: { limit: async ({ key }) => (limitKeys.push(key), { success: limit }) },
     CALL_COUNTER: {
       idFromName: (name) => name,
-      get: (key) => ({ fetch: async () => (countKeys.push(key), new Response(null, { status: typeof count === 'number' ? count : count ? 204 : 429 })) }),
+      get: (key) => ({
+        fetch: async (url) => {
+          countKeys.push(key);
+          const result = new URL(url).pathname === '/daily' ? daily : count;
+          return new Response(null, { status: typeof result === 'number' ? result : result ? 204 : 429 });
+        },
+      }),
     },
     ...envOver,
   };
@@ -144,10 +150,26 @@ test('概算の制限で断ったら、正確な回数制限は呼ばない', as
   assert.equal(s.countKeys.length, 0);
 });
 
+test('1 日の上限を超えたら 429。API は呼ばない', async () => {
+  const s = setup({ daily: false });
+  const { error } = await assertError(await s.send(), 429, 'daily_limit');
+  assert.match(error.message, /100 回/);
+  assert.equal(s.calls.length, 0);
+  assert.deepEqual(s.countKeys, ['203.0.113.7', 'daily']);
+});
+
+test('合言葉の誤りや不正な本文は、1 日の回数に数えない（他人に使い切られないため）', async () => {
+  const s = setup();
+  await s.send({ auth: 'Bearer wrong' });
+  await s.send({ body: '{}' });
+  assert.ok(!s.countKeys.includes('daily'));
+});
+
 test('回数を数えられないときは通さない', async () => {
   const s = setup({ count: 500 });
   await assertError(await s.send(), 500, 'misconfigured');
   assert.equal(s.calls.length, 0);
+  await assertError(await setup({ daily: 500 }).send(), 500, 'misconfigured');
 });
 
 test('合言葉なし・誤り・不正な % 表記は 401', async () => {

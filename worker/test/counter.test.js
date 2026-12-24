@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CallCounter, clientKey } from '../src/counter.js';
+import { CallCounter, clientKey, DAILY_LIMIT } from '../src/counter.js';
 
 // Durable Object の保存領域の代わり
 function fakeStorage() {
@@ -50,6 +50,16 @@ test('使われなくなったら記録を消す。使用中なら消さずに�
   await at(s, 90_000).alarm();
   assert.equal(s.data.size, 0);
   assert.equal(await s.getAlarm(), null);
+});
+
+test('1 日の合計は 100 回まで。日本時間の 0 時に戻る', async () => {
+  const s = fakeStorage();
+  const day = async (iso) => (await at(s, Date.parse(iso)).fetch(new Request('https://counter/daily'))).status;
+  assert.equal(DAILY_LIMIT, 100);
+  for (let i = 0; i < 100; i += 1) assert.equal(await day('2026-12-24T09:00:00+09:00'), 204);
+  assert.equal(await day('2026-12-24T23:59:59+09:00'), 429);
+  assert.equal(s.writes, 100);
+  assert.equal(await day('2026-12-25T00:00:00+09:00'), 204);
 });
 
 test('IPv4 はそのまま、IPv6 は同じ回線（/64）をまとめて数える', () => {

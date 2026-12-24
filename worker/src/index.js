@@ -1,7 +1,7 @@
 // Claude API への中継（Cloudflare Workers）
 // 会話の内容と Secrets はログに出さない。
 import Anthropic from '@anthropic-ai/sdk';
-import { CallCounter, clientKey } from './counter.js';
+import { CallCounter, clientKey, DAILY_LIMIT } from './counter.js';
 import { MAX_BODY_BYTES, RequestError, parseChatRequest } from './validate.js';
 
 const MIN_PASSPHRASE_LENGTH = 16;
@@ -89,15 +89,18 @@ function isConfigured(env) {
   );
 }
 
-/** 回数制限の内なら true。数えられないときは例外にして、通さない */
+/** 上限の内なら true。数えられないときは例外にして、通さない */
+async function count(env, name, path) {
+  const { status } = await env.CALL_COUNTER.get(env.CALL_COUNTER.idFromName(name)).fetch(`https://counter${path}`);
+  if (status !== 204 && status !== 429) throw new Error('回数を数えられませんでした');
+  return status === 204;
+}
+
 async function isWithinLimit(request, env) {
   const key = clientKey(request.headers.get('CF-Connecting-IP'));
   // 概算の制限で大半を断り、正確な制限（無料枠に 1 日の上限がある）の呼び出しを減らす
   if (!(await env.RATE_LIMITER.limit({ key })).success) return false;
-  const counter = env.CALL_COUNTER.get(env.CALL_COUNTER.idFromName(key));
-  const { status } = await counter.fetch('https://counter/');
-  if (status !== 204 && status !== 429) throw new Error('回数を数えられませんでした');
-  return status === 204;
+  return count(env, key, '/');
 }
 
 async function sha256(text) {
@@ -181,6 +184,10 @@ export function createHandler(callClaude) {
       }
 
       const chat = parseChatRequest(await readBody(request));
+      // 正しい合言葉と本文のときだけ数える。他人に 1 日分を使い切られないため
+      if (!(await count(env, 'daily', '/daily'))) {
+        return errorResponse(origin, 429, 'daily_limit', `1 日の上限（${DAILY_LIMIT} 回）に達しました。日本時間の 0 時を過ぎると使えます。`);
+      }
 
       let upstream;
       try {

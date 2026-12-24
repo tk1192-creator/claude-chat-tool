@@ -26,6 +26,13 @@ function normalizeUrl(value) {
     return ok ? u.origin : null;
   } catch { return null; }
 }
+// 使わない合言葉を残さない。保存していなければ 30 分、「この PC に保存する」なら 7 日
+const IDLE_MS = 30 * 60_000;
+const KEEP_MS = 7 * 86_400_000;
+const unusedFor = (store) => Date.now() - (Number(load(store, "passUsedAt")) || Date.now());
+const markUsed = () => { for (const store of ["sessionStorage", "localStorage"]) save(store, "passUsedAt", String(Date.now())); };
+if (unusedFor("sessionStorage") > IDLE_MS) forget("sessionStorage", "passphrase");
+if (unusedFor("localStorage") > KEEP_MS) for (const store of ["sessionStorage", "localStorage"]) forget(store, "passphrase");
 const savedPass = load("localStorage", "passphrase"); // 「この PC に保存する」を選んだときだけ入る
 let settings = {
   url: normalizeUrl(load("localStorage", "relayUrl")),
@@ -36,6 +43,23 @@ $("url").value = settings.url ?? "";
 $("pass").value = settings.pass;
 $("remember").checked = Boolean(savedPass);
 $("instruction").value = settings.instruction;
+
+let activeAt = Date.now();
+if (settings.pass) markUsed();
+for (const type of ["pointerdown", "keydown"]) addEventListener(type, () => { expirePass(); activeAt = Date.now(); }, { capture: true });
+/** 使っていない時間が長ければ、合言葉を消す。書きかけの文と会話は残す */
+function expirePass() {
+  if (!settings.pass || running) return;
+  const saved = Boolean(load("localStorage", "passphrase"));
+  if (Date.now() - activeAt <= (saved ? KEEP_MS : IDLE_MS)) { if (activeAt > Number(load("sessionStorage", "passUsedAt"))) markUsed(); return; }
+  settings.pass = "";
+  $("pass").value = "";
+  $("remember").checked = false;
+  for (const store of ["sessionStorage", "localStorage"]) forget(store, "passphrase");
+  showSettings(true, `${saved ? "7 日" : "30 分"}以上使っていなかったため、合言葉を消しました。もう一度入れてください。`);
+}
+setInterval(expirePass, 30_000);
+document.addEventListener("visibilitychange", expirePass);
 
 // 画面の名前。空なら Claude に戻す
 function showName(name) {
@@ -74,6 +98,8 @@ $("settings").addEventListener("submit", (e) => {
   save("localStorage", "relayUrl", url);
   save("localStorage", "instruction", settings.instruction);
   save("sessionStorage", "passphrase", settings.pass);
+  activeAt = Date.now();
+  markUsed();
   if ($("remember").checked) save("localStorage", "passphrase", settings.pass);
   else forget("localStorage", "passphrase");
   $("url").value = url;
@@ -402,6 +428,7 @@ async function send() {
   view.finish(draw(), problem);
   lockTools();
   setRunning(null);
+  activeAt = Date.now(); // 回答を待っていた時間は、使っていない時間に含めない
 }
 
 $("composer").addEventListener("submit", (e) => { e.preventDefault(); send(); });
